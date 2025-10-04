@@ -1,0 +1,107 @@
+services:
+  # --- Laravel Uygulaması (PHP-FPM) ---
+  php:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: laravel_php
+    volumes:
+      # Proje kodunu bağla (hot reload için)
+      - .:/var/www/html
+      - /var/www/html/vendor
+    ports:
+      # Nginx 80 portunu açacağı için PHP-FPM portunu dışarıya açmaya gerek yok.
+      - "9000:9000"
+    environment:
+      # PostgreSQL ve Redis bağlantıları için .env değişkenleri
+      - DB_CONNECTION=pgsql
+      # Servis adı (postgres) container'ın hostname'i olarak kullanılır
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_DATABASE=${DB_DATABASE}
+      - DB_USERNAME=${DB_USERNAME}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - REDIS_HOST=redis
+      - REDIS_PASSWORD=${REDIS_PASSWORD}
+      - REDIS_PORT=6379
+      - CACHE_DRIVER=redis
+      - QUEUE_CONNECTION=redis
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - laravel_net
+
+  # --- Web Sunucusu (Nginx) ---
+  nginx:
+    image: nginx:alpine
+    container_name: laravel_nginx
+    volumes:
+      - .:/var/www/html
+      # Custom nginx yapılandırmasını bağla
+      - ./docker/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      # Uygulamaya erişim için 80 portunu dışarıya aç
+      - "80:80"
+    depends_on:
+      - php
+    networks:
+      - laravel_net
+
+  # --- PostgreSQL Veritabanı ---
+  postgres:
+    image: postgres:latest
+    container_name: laravel_postgres
+    environment:
+      # Veritabanı ayarları
+      POSTGRES_DB: ${DB_DATABASE}
+      POSTGRES_USER: ${DB_USERNAME}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    # Verilerin kaybolmaması için kalıcı depolama
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      # İsteğe bağlı: Host'tan veritabanına erişim için (örneğin PGAdmin)
+      - "5432:5432"
+    networks:
+      - laravel_net
+
+  # --- Redis Cache/Queue ---
+  redis:
+    image: redis:alpine
+    container_name: laravel_redis
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD}
+    # Verilerin kaybolmaması için kalıcı depolama
+    volumes:
+      - redis_data:/data
+    ports:
+      # İsteğe bağlı: Host'tan Redis'e erişim için
+      - "6379:6379"
+    networks:
+      - laravel_net
+
+  # --- Redis Kullanıcı Arayüzü (Redis Commander) ---
+  redis_ui:
+    image: rediscommander/redis-commander:latest
+    container_name: laravel_redis_ui
+    environment:
+      # Redis bağlantısı için ayarlar
+      REDIS_HOSTS: local_redis
+      local_redis: redis:${REDIS_PASSWORD}@redis:6379
+    ports:
+      # Redis UI'a erişim için 8081 portunu kullan
+      - "8081:8081"
+    depends_on:
+      - redis
+    networks:
+      - laravel_net
+
+# Kalıcı depolama birimleri (Veritabanı ve Redis verileri için)
+volumes:
+  postgres_data:
+  redis_data:
+
+# Ortak ağ
+networks:
+  laravel_net:
+    driver: bridge
